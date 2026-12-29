@@ -41,6 +41,8 @@ export function PlanForm({ onSave, editingPlan, onCancelEdit }: PlanFormProps) {
 			if (!editingPlan) {
 				setFormData({ name: '', price: '', duration_days: '' });
 			}
+		} catch {
+			// A página mostra a mensagem de erro; os campos ficam como estão.
 		} finally {
 			setSubmitting(false);
 		}

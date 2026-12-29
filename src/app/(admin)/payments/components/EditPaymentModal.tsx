@@ -1,12 +1,14 @@
 import React, { useState, useEffect } from 'react';
 import { useTheme } from '@/components/ThemeProvider';
+import { InlineAlert } from '@/components/Feedback';
+import { parseMoney } from '@/lib/format';
 import { Payment } from '../types';
 
 interface EditPaymentModalProps {
 	isOpen: boolean;
 	onClose: () => void;
 	payment: Payment;
-	onUpdate: (id: string, updates: Partial<Payment>) => Promise<void>;
+	onUpdate: (id: string, updates: Partial<Omit<Payment, 'customer'>>) => Promise<void>;
 }
 
 export function EditPaymentModal({ isOpen, onClose, payment, onUpdate }: EditPaymentModalProps) {
@@ -15,22 +17,20 @@ export function EditPaymentModal({ isOpen, onClose, payment, onUpdate }: EditPay
 	// Estado local para o formulário
 	const [formData, setFormData] = useState({
 		date: '',
-		amount: 0,
+		amount: '',
 		method: '',
 		notes: ''
 	});
 
 	const [submitting, setSubmitting] = useState(false);
+	const [error, setError] = useState('');
 
 	// Carrega os dados do pagamento quando o modal abre ou o pagamento muda
 	useEffect(() => {
 		if (payment) {
-			// Extrai apenas a parte da data (YYYY-MM-DD) para o input type="date"
-			const datePart = new Date(payment.payment_date).toISOString().split('T')[0];
-
 			setFormData({
-				date: datePart,
-				amount: payment.amount,
+				date: payment.payment_date.slice(0, 10), // coluna date: 'YYYY-MM-DD'
+				amount: String(payment.amount),
 				method: payment.method || 'pix',
 				notes: payment.notes || ''
 			});
@@ -40,23 +40,21 @@ export function EditPaymentModal({ isOpen, onClose, payment, onUpdate }: EditPay
 	const handleSubmit = async (e: React.FormEvent) => {
 		e.preventDefault();
 		if (!payment) return;
+		setError('');
+		const amount = parseMoney(formData.amount);
+		if (amount === null) { setError('Valor inválido.'); return; }
 
 		setSubmitting(true);
 		try {
-			// Reconstrói a data com um horário seguro para evitar problemas de fuso horário
-			const safeDate = `${formData.date}T12:00:00.000Z`;
-
 			await onUpdate(payment.id, {
-				amount: formData.amount,
-				payment_date: safeDate,
+				amount,
+				payment_date: formData.date,
 				method: formData.method,
-				notes: formData.notes
+				notes: formData.notes.trim() || null
 			});
-
 			onClose(); // Fecha o modal após o sucesso
-		} catch (error) {
-			console.error('Erro ao atualizar pagamento:', error);
-			alert('Ocorreu um erro ao salvar as alterações.');
+		} catch (err) {
+			setError(err instanceof Error ? err.message : 'Não foi possível salvar.');
 		} finally {
 			setSubmitting(false);
 		}
@@ -93,10 +91,9 @@ export function EditPaymentModal({ isOpen, onClose, payment, onUpdate }: EditPay
 						<div>
 							<label className="block text-xs font-semibold uppercase mb-1.5 opacity-70">Valor (R$)</label>
 							<input
-								type="number"
-								step="0.01"
+								inputMode="decimal"
 								value={formData.amount}
-								onChange={e => setFormData({ ...formData, amount: parseFloat(e.target.value) })}
+								onChange={e => setFormData({ ...formData, amount: e.target.value })}
 								className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 transition-all ${inputClass}`}
 								required
 							/>
@@ -126,6 +123,8 @@ export function EditPaymentModal({ isOpen, onClose, payment, onUpdate }: EditPay
 							placeholder="Ex: Valor ajustado..."
 						/>
 					</div>
+
+					{error && <InlineAlert>{error}</InlineAlert>}
 
 					<div className="flex gap-3 pt-2">
 						<button

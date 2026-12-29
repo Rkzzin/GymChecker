@@ -1,191 +1,140 @@
-import React, { useState, useEffect } from 'react';
+'use client';
+
+import React, { useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Plan } from '../types';
-import { Wifi } from 'lucide-react'; // Opcional: ícone para o botão
+import { InlineAlert } from '@/components/Feedback';
+import { Modal, useFormClasses } from '@/components/Modal';
+import { formatDateBR, todayISO } from '@/lib/dates';
+import { PAYMENT_METHODS, errorMessage, formatCurrency, parseMoney } from '@/lib/format';
+import type { Plan } from '../types';
+import { defaultPlanId } from '../utils';
 
 interface CreateMemberModalProps {
-  isOpen: boolean;
-  onClose: () => void;
-  onSuccess: () => void;
   plans: Plan[];
-  darkMode: boolean;
+  onClose: () => void;
+  onSuccess: (message: string) => void;
 }
 
-export function CreateMemberModal({ isOpen, onClose, onSuccess, plans, darkMode }: CreateMemberModalProps) {
+/** Cadastra aluna + matrícula + pagamento numa chamada só (create_member_with_subscription). */
+export function CreateMemberModal({ plans, onClose, onSuccess }: CreateMemberModalProps) {
+  const f = useFormClasses();
+  const [form, setForm] = useState({ name: '', phone: '', email: '', notes: '', paymentNotes: '' });
+  const [planId, setPlanId] = useState(() => defaultPlanId(plans, null));
+  const [amount, setAmount] = useState(() => String(plans.find((p) => p.id === planId)?.price ?? ''));
+  const [method, setMethod] = useState('pix');
+  const [paidOn, setPaidOn] = useState(todayISO());
+  const [dueDay, setDueDay] = useState('');
+  const [error, setError] = useState('');
   const [submitting, setSubmitting] = useState(false);
-  const [loadingTag, setLoadingTag] = useState(false); // Estado para feedback no botão
-  const [newMemberData, setNewMemberData] = useState({
-    name: '', email: '', phone: '', customerNotes: '', rfid_uid: '',
-  });
-  const [selectedPlanId, setSelectedPlanId] = useState('');
-  const [paymentData, setPaymentData] = useState({ method: 'pix', notes: '' });
 
-  // Função para buscar a última tag pendente na API
-  const capturarTag = async () => {
-    setLoadingTag(true);
-    try {
-      const res = await fetch('/api/get-pending-tag');
-      const data = await res.json();
-      
-      if (data.rfid_uid) {
-        // Atualiza o rfid_uid dentro do objeto principal do formulário
-        setNewMemberData(prev => ({ ...prev, rfid_uid: data.rfid_uid }));
-      } else {
-        alert("Nenhuma tag pendente encontrada. Passe a tag no leitor primeiro.");
-      }
-    } catch (err) {
-      console.error("Erro ao capturar tag:", err);
-      alert("Erro ao conectar com a API de captura.");
-    } finally {
-      setLoadingTag(false);
-    }
+  const set = (field: keyof typeof form) => (e: React.ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) =>
+    setForm((prev) => ({ ...prev, [field]: e.target.value }));
+
+  const changePlan = (id: string) => {
+    setPlanId(id);
+    const plan = plans.find((p) => p.id === id);
+    if (plan) setAmount(String(plan.price));
   };
 
-  useEffect(() => {
-    if (isOpen && plans.length > 0 && !selectedPlanId) {
-      setSelectedPlanId(plans[0].id);
-    }
-  }, [isOpen, plans, selectedPlanId]);
-
-  const handleCreateMember = async (e: React.FormEvent) => {
+  const handleSubmit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!newMemberData.name.trim() || !selectedPlanId) return;
-    setSubmitting(true);
-
-    try {
-      const selectedPlan = plans.find(p => p.id === selectedPlanId);
-      if (!selectedPlan) throw new Error("Plano inválido");
-
-      const { data: newCustomer, error: custError } = await supabase
-        .from('customer')
-        .insert([{
-          name: newMemberData.name,
-          email: newMemberData.email,
-          phone: newMemberData.phone,
-          notes: newMemberData.customerNotes,
-          rfid_uid: newMemberData.rfid_uid,
-          status: 'active'
-        }])
-        .select().single();
-
-      if (custError) throw custError;
-
-      const startDate = new Date();
-      const endDate = new Date(startDate);
-      endDate.setDate(endDate.getDate() + selectedPlan.duration_days);
-
-      const { data: newSub, error: subError } = await supabase
-        .from('subscription')
-        .insert([{
-          customer_id: newCustomer.id,
-          plan_id: selectedPlan.id,
-          start_date: startDate.toISOString(),
-          end_date: endDate.toISOString()
-        }])
-        .select().single();
-
-      if (subError) throw subError;
-
-      await supabase.from('payment').insert([{
-        customer_id: newCustomer.id,
-        subscription_id: newSub.id,
-        amount: selectedPlan.price,
-        payment_date: new Date().toISOString(),
-        method: paymentData.method,
-        notes: paymentData.notes
-      }]);
-
-      setNewMemberData({ name: '', email: '', phone: '', customerNotes: '', rfid_uid: '' });
-      setPaymentData({ method: 'pix', notes: '' });
-      setSelectedPlanId(plans.length > 0 ? plans[0].id : '');
-      onSuccess();
-      onClose();
-
-    } catch (error: any) {
-      alert('Erro: ' + error.message);
-    } finally {
-      setSubmitting(false);
+    setError('');
+    const amountNumber = parseMoney(amount);
+    const dueDayNumber = dueDay === '' ? null : Number(dueDay);
+    if (!form.name.trim()) { setError('Informe o nome.'); return; }
+    if (amountNumber === null) { setError('Valor inválido.'); return; }
+    if (dueDayNumber !== null && !(Number.isInteger(dueDayNumber) && dueDayNumber >= 1 && dueDayNumber <= 31)) {
+      setError('Dia de vencimento deve ser de 1 a 31.');
+      return;
     }
+
+    setSubmitting(true);
+    const { data, error } = await supabase.rpc('create_member_with_subscription', {
+      p_name: form.name,
+      p_phone: form.phone,
+      p_email: form.email,
+      p_notes: form.notes,
+      p_plan_id: planId,
+      p_amount: amountNumber,
+      p_method: method,
+      p_payment_notes: form.paymentNotes,
+      p_paid_on: paidOn,
+      p_due_day: dueDayNumber,
+    });
+    setSubmitting(false);
+    if (error) { setError(errorMessage(error)); return; }
+    const result = data as { end_date: string };
+    onSuccess(`${form.name.trim()} cadastrada. Vence em ${formatDateBR(result.end_date)}.`);
   };
-
-  if (!isOpen) return null;
-
-  const cardClass = darkMode ? 'bg-gray-900 border-gray-800 text-gray-100' : 'bg-white border-gray-200 text-gray-900';
-  const inputClass = darkMode ? 'bg-gray-800 border-gray-700 text-white placeholder-gray-500' : 'bg-white border-gray-300 text-gray-900 placeholder-gray-400';
-  const btnSecondaryClass = darkMode ? 'bg-gray-800 hover:bg-gray-700 text-gray-300' : 'bg-gray-100 hover:bg-gray-200 text-gray-600';
 
   return (
-    <div className="fixed inset-0 bg-black/60 backdrop-blur-sm flex items-center justify-center p-4 z-50 transition-opacity">
-      <div className={`rounded-xl shadow-2xl w-full max-w-md p-6 ${cardClass} border animate-in fade-in zoom-in duration-200`}>
-        <h2 className="text-xl font-bold mb-4">Novo Aluno</h2>
-        <form onSubmit={handleCreateMember} className="space-y-4">
-          
+    <Modal title="Nova aluna">
+      <form onSubmit={handleSubmit} className="space-y-4">
+        <div>
+          <label className={f.label}>Nome completo</label>
+          <input autoFocus value={form.name} onChange={set('name')} className={f.input} required />
+        </div>
+        <div className="grid grid-cols-2 gap-3">
           <div>
-            <label className="block text-xs font-bold uppercase mb-1 opacity-70">Nome Completo</label>
-            <input autoFocus type="text" value={newMemberData.name} onChange={e => setNewMemberData({ ...newMemberData, name: e.target.value })} className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`} required />
+            <label className={f.label}>Telefone</label>
+            <input type="tel" value={form.phone} onChange={set('phone')} className={f.input} placeholder="(11) 99999-9999" />
           </div>
-
           <div>
-            <label className="block text-xs font-bold uppercase mb-1 opacity-70">Tag RFID</label>
-            <div className="flex gap-2">
-              <input 
-                type="text" 
-                value={newMemberData.rfid_uid} 
-                onChange={e => setNewMemberData({ ...newMemberData, rfid_uid: e.target.value })} 
-                className={`flex-1 border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`} 
-                placeholder="ID da Tag..."
-              />
-              <button 
-                type="button"
-                onClick={capturarTag}
-                disabled={loadingTag}
-                className={`px-3 rounded-lg border flex items-center justify-center transition-all ${btnSecondaryClass} ${loadingTag ? 'opacity-50' : ''}`}
-                title="Capturar última tag lida no leitor"
-              >
-                {loadingTag ? (
-                  <span className="text-[10px] font-bold animate-pulse">LENDO...</span>
-                ) : (
-                  <span className="text-[10px] font-bold">CAPTURAR</span>
-                )}
-              </button>
-            </div>
-            <p className="text-[10px] mt-1 opacity-50 italic">Passe a tag no leitor da porta e clique em capturar.</p>
+            <label className={f.label}>Email</label>
+            <input type="email" value={form.email} onChange={set('email')} className={f.input} />
           </div>
+        </div>
+        <div>
+          <label className={f.label}>Anotações</label>
+          <textarea rows={2} value={form.notes} onChange={set('notes')} className={f.input} />
+        </div>
 
+        <div className="border-t border-gray-200 dark:border-gray-700 pt-4">
+          <h3 className="text-xs font-bold text-orange-500 uppercase mb-3">Matrícula e pagamento</h3>
           <div className="grid grid-cols-2 gap-3">
-            <div><label className="block text-xs font-bold uppercase mb-1 opacity-70">Telefone</label><input type="text" value={newMemberData.phone} onChange={e => setNewMemberData({ ...newMemberData, phone: e.target.value })} className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`} /></div>
-            <div><label className="block text-xs font-bold uppercase mb-1 opacity-70">Email</label><input type="email" value={newMemberData.email} onChange={e => setNewMemberData({ ...newMemberData, email: e.target.value })} className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`} /></div>
-          </div>
-
-          <div><label className="block text-xs font-bold uppercase mb-1 opacity-70">Anotações</label><textarea rows={2} value={newMemberData.customerNotes} onChange={e => setNewMemberData({ ...newMemberData, customerNotes: e.target.value })} className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`} /></div>
-
-          <div className="border-t border-gray-200 dark:border-gray-700 pt-4 mt-2">
-            <h3 className="text-xs font-bold text-orange-500 uppercase mb-3">Matrícula Inicial</h3>
-            <div className="grid grid-cols-2 gap-3 mb-3">
-              <div>
-                <label className="block text-xs font-bold uppercase mb-1 opacity-70">Plano</label>
-                <select
-                  value={selectedPlanId}
-                  onChange={e => setSelectedPlanId(e.target.value)}
-                  className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`}
-                  required
-                >
-                  {plans.map(p => (
-                    <option key={p.id} value={p.id}>{p.name} - R${p.price.toFixed(2)}</option>
-                  ))}
-                </select>
-              </div>
-              <div><label className="block text-xs font-bold uppercase mb-1 opacity-70">Pagamento</label><select value={paymentData.method} onChange={e => setPaymentData({ ...paymentData, method: e.target.value })} className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`}><option value="pix">Pix</option><option value="dinheiro">Dinheiro</option><option value="transferencia">Transf.</option></select></div>
+            <div>
+              <label className={f.label}>Plano</label>
+              <select value={planId} onChange={(e) => changePlan(e.target.value)} className={f.input} required>
+                {plans.map((p) => <option key={p.id} value={p.id}>{p.name} - {formatCurrency(p.price)}</option>)}
+              </select>
             </div>
-            <div><label className="block text-xs font-bold uppercase mb-1 opacity-70">Obs. Financeira</label><input type="text" value={paymentData.notes} onChange={e => setPaymentData({ ...paymentData, notes: e.target.value })} className={`w-full border p-2.5 rounded-lg focus:outline-none focus:ring-2 focus:ring-orange-500 ${inputClass}`} placeholder="Ex: Pago parcial..." /></div>
+            <div>
+              <label className={f.label}>Valor (R$)</label>
+              <input inputMode="decimal" value={amount} onChange={(e) => setAmount(e.target.value)} className={f.input} required />
+            </div>
+            <div>
+              <label className={f.label}>Forma</label>
+              <select value={method} onChange={(e) => setMethod(e.target.value)} className={f.input}>
+                {PAYMENT_METHODS.map((m) => <option key={m.value} value={m.value}>{m.label}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className={f.label}>Data do pagamento</label>
+              <input type="date" value={paidOn} onChange={(e) => setPaidOn(e.target.value)} className={f.input} required />
+            </div>
+            <div className="col-span-2">
+              <label className={f.label}>Dia de vencimento (opcional)</label>
+              <input
+                type="number" min={1} max={31} value={dueDay} onChange={(e) => setDueDay(e.target.value)} className={f.input}
+                placeholder={`Padrão: dia ${Number(paidOn.slice(8, 10))} (dia do pagamento)`}
+              />
+            </div>
           </div>
+          <div className="mt-3">
+            <label className={f.label}>Obs. do pagamento</label>
+            <input value={form.paymentNotes} onChange={set('paymentNotes')} className={f.input} placeholder="Ex: pago parcial..." />
+          </div>
+        </div>
 
-          <div className="flex gap-3 pt-2">
-            <button type="button" onClick={onClose} className={`flex-1 py-2.5 rounded-lg font-medium transition-colors ${btnSecondaryClass}`}>Cancelar</button>
-            <button type="submit" disabled={submitting || plans.length === 0} className="flex-1 bg-orange-600 hover:bg-orange-700 text-white py-2.5 rounded-lg font-bold shadow-lg shadow-orange-500/20 disabled:opacity-50">{submitting ? '...' : 'Confirmar'}</button>
-          </div>
-        </form>
-      </div>
-    </div>
+        {error && <InlineAlert>{error}</InlineAlert>}
+
+        <div className="flex gap-3 pt-2">
+          <button type="button" onClick={onClose} className={f.secondary}>Cancelar</button>
+          <button type="submit" disabled={submitting || plans.length === 0} className="flex-1 bg-orange-600 hover:bg-orange-700 text-white py-2.5 rounded-lg font-bold shadow-lg shadow-orange-500/20 disabled:opacity-50">
+            {submitting ? 'Salvando...' : 'Cadastrar'}
+          </button>
+        </div>
+      </form>
+    </Modal>
   );
 }

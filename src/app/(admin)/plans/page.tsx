@@ -1,6 +1,7 @@
 'use client';
 import React, { useState } from 'react';
 import { useTheme } from '@/components/ThemeProvider';
+import { InlineAlert } from '@/components/Feedback';
 import { usePlans } from './hooks/usePlans';
 import { PlanForm } from './components/PlanForm';
 import { PlansTable } from './components/PlansTable';
@@ -8,7 +9,7 @@ import { Plan } from './types';
 
 export default function PlansPage() {
   const { darkMode } = useTheme();
-  const { plans, loading, savePlan, toggleStatus } = usePlans();
+  const { plans, loading, error, setError, savePlan, toggleStatus } = usePlans();
   const [editingPlan, setEditingPlan] = useState<Plan | null>(null);
 
   return (
@@ -19,6 +20,8 @@ export default function PlansPage() {
           Crie e configure os pacotes oferecidos pela academia.
         </p>
       </div>
+
+      {error && <div className="mb-4"><InlineAlert onClose={() => setError('')}>{error}</InlineAlert></div>}
 
       <PlanForm 
         onSave={savePlan} 

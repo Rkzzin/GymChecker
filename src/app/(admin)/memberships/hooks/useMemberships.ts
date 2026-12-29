@@ -1,122 +1,98 @@
-import { useState, useEffect } from 'react';
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { Member, Membership, MembershipToEdit } from '../types';
-import { useTheme } from '../../../../components/ThemeProvider';
+import { errorMessage, escapeLike } from '@/lib/format';
+import type { Member, Membership } from '../types';
+
+const LIST_LIMIT = 50;
 
 export function useMemberships() {
-  // Dados
   const [members, setMembers] = useState<Member[]>([]);
-  const [memberships, setMemberships] = useState<Membership[]>([]);
-  
-  // UI States
-  const [searchQuery, setSearchQuery] = useState('');
-  const [openMemberships, setOpenMemberships] = useState<{ [key: string]: boolean }>({});
-  const [loadingMemberships, setLoadingMemberships] = useState<{ [key: string]: boolean }>({});
-  const { darkMode } = useTheme();
+  const [totalMembers, setTotalMembers] = useState(0);
+  const [search, setSearch] = useState('');
+  const [error, setError] = useState('');
+  // Histórico carregado sob demanda, por aluna.
+  const [history, setHistory] = useState<Record<string, Membership[]>>({});
+  const [loadingId, setLoadingId] = useState<string | null>(null);
 
-  // Modal States
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [membershipToEdit, setMembershipToEdit] = useState<MembershipToEdit | null>(null);
-
-  // --- Inicialização ---
-  useEffect(() => {
-    fetchMembers();
+  const fetchMembers = useCallback(async (term: string) => {
+    let query = supabase.from('customer').select('id, name', { count: 'exact' }).order('name').limit(LIST_LIMIT);
+    const like = escapeLike(term);
+    if (like) query = query.ilike('name', `%${like}%`);
+    const { data, error, count } = await query;
+    if (error) { setError(errorMessage(error)); return; }
+    setMembers(data ?? []);
+    setTotalMembers(count ?? 0);
   }, []);
 
   useEffect(() => {
-    localStorage.setItem('darkMode', darkMode.toString());
-    if (darkMode) document.documentElement.classList.add('dark');
-    else document.documentElement.classList.remove('dark');
-  }, [darkMode]);
+    const t = setTimeout(() => fetchMembers(search), 300);
+    return () => clearTimeout(t);
+  }, [search, fetchMembers]);
 
-  // --- Buscas ---
-  const fetchMembers = async () => {
-    const { data } = await supabase.from('customer').select('id, name').order('name');
-    if (data) setMembers(data);
-  };
+  const loadHistory = useCallback(async (memberId: string) => {
+    setLoadingId(memberId);
+    const { data, error } = await supabase
+      .from('subscription')
+      .select('id, customer_id, start_date, end_date, plan (name, price), payment (amount)')
+      .eq('customer_id', memberId)
+      .order('end_date', { ascending: false });
+    setLoadingId(null);
+    if (error) { setError(errorMessage(error)); return; }
+    type Row = {
+      id: string; customer_id: string; start_date: string; end_date: string;
+      plan: { name: string; price: number } | null; payment: { amount: number }[] | null;
+    };
+    const rows = (data ?? []) as unknown as Row[];
+    setHistory((prev) => ({
+      ...prev,
+      [memberId]: rows.map((s) => ({
+        id: s.id,
+        memberId: s.customer_id,
+        startDate: s.start_date,
+        endDate: s.end_date,
+        planName: s.plan?.name ?? 'Personalizado',
+        price: Number(s.plan?.price ?? 0),
+        paidAmount: s.payment?.length ? s.payment.reduce((sum, p) => sum + Number(p.amount), 0) : null,
+      })),
+    }));
+  }, []);
 
-  const fetchMembershipsForMember = async (memberId: string) => {
-    setLoadingMemberships(prev => ({ ...prev, [memberId]: true }));
-    try {
-      const { data, error } = await supabase
-        .from('subscription')
-        .select(`*, plan (name, price)`)
-        .eq('customer_id', memberId)
-        .order('end_date', { ascending: false });
-
-      if (error) throw error;
-
-      const mappedData = (data || []).map((sub: any) => ({
-        id: sub.id,
-        memberId: sub.customer_id,
-        startDate: new Date(sub.start_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }),
-        endDate: new Date(sub.end_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }),
-        rawStartDate: sub.start_date,
-        rawEndDate: sub.end_date,
-        planName: sub.plan?.name || 'Personalizado',
-        price: sub.plan?.price || 0
-      } as Membership));
-
-      // Atualiza a lista global de matrículas mantendo as dos outros membros
-      setMemberships(prev => {
-        const others = prev.filter(m => m.memberId !== memberId);
-        return [...others, ...mappedData];
+  const toggle = (memberId: string) => {
+    if (history[memberId]) {
+      setHistory((prev) => {
+        const next = { ...prev };
+        delete next[memberId];
+        return next;
       });
-    } catch (error) {
-      console.error("Error fetching memberships:", error);
-    } finally {
-      setLoadingMemberships(prev => ({ ...prev, [memberId]: false }));
+    } else {
+      loadHistory(memberId);
     }
   };
 
-  // --- Ações ---
-  const toggleMemberships = (memberId: string) => {
-    const isOpening = !openMemberships[memberId];
-    if (isOpening) fetchMembershipsForMember(memberId); // Fetch on demand
-    setOpenMemberships(prev => ({ ...prev, [memberId]: isOpening }));
+  // Apagar a matrícula também apaga o pagamento dela (FK com cascade no banco).
+  const deleteMembership = async (membership: Membership) => {
+    const { error } = await supabase.from('subscription').delete().eq('id', membership.id);
+    if (error) { setError(`Não foi possível excluir: ${errorMessage(error)}`); return; }
+    await loadHistory(membership.memberId);
   };
 
-  const openEditModal = (membership: Membership, memberName: string) => {
-    setMembershipToEdit({ ...membership, memberName });
-    setIsEditModalOpen(true);
+  const updateDates = async (membership: Membership, startDate: string, endDate: string) => {
+    if (endDate <= startDate) throw new Error('O fim precisa ser depois do início.');
+    const { error } = await supabase
+      .from('subscription')
+      .update({ start_date: startDate, end_date: endDate, updated_at: new Date().toISOString() })
+      .eq('id', membership.id);
+    if (error) throw new Error(errorMessage(error));
+    await loadHistory(membership.memberId);
   };
-
-  const handleDeleteMembership = async (id: string) => {
-    if (!confirm("Tem certeza que deseja excluir este registro de matrícula?")) return;
-    try {
-      const { error } = await supabase.from('subscription').delete().eq('id', id);
-      if (error) throw error;
-      setMemberships(prev => prev.filter(m => m.id !== id));
-    } catch (error) {
-      alert('Erro ao excluir matrícula.');
-    }
-  };
-
-  // Chamado pelo modal ao salvar com sucesso
-  const onEditSuccess = async (memberId: string) => {
-    await fetchMembershipsForMember(memberId);
-  };
-
-  const filteredMembers = members.filter(member =>
-    member.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
 
   return {
-    filteredMembers,
-    memberships, // Lista plana de todas as matrículas carregadas
-    openMemberships,
-    loadingMemberships,
-    searchQuery, setSearchQuery,
-    darkMode,
-    
-    // Actions
-    toggleMemberships,
-    handleDeleteMembership,
-    openEditModal,
-    onEditSuccess,
-
-    // Modal State
-    isEditModalOpen, setIsEditModalOpen,
-    membershipToEdit, setMembershipToEdit
+    members, totalMembers, listLimit: LIST_LIMIT,
+    search, setSearch,
+    error, setError,
+    history, loadingId,
+    toggle, deleteMembership, updateDates,
   };
 }

@@ -1,114 +1,89 @@
 import React from 'react';
-import { Member, Membership } from '../types';
+import { ConfirmButton } from '@/components/Feedback';
+import { useFormClasses } from '@/components/Modal';
+import { formatDateBR } from '@/lib/dates';
+import { formatCurrency } from '@/lib/format';
+import type { Member, Membership } from '../types';
 
 interface MembersListProps {
-  filteredMembers: Member[];
-  memberships: Membership[];
-  openMemberships: { [key: string]: boolean };
-  loadingMemberships: { [key: string]: boolean };
+  members: Member[];
+  history: Record<string, Membership[]>;
+  loadingId: string | null;
   onToggle: (id: string) => void;
-  onEdit: (m: Membership, name: string) => void;
-  onDelete: (id: string) => void;
-  darkMode: boolean;
-  cardClass: string;
+  onEdit: (membership: Membership, memberName: string) => void;
+  onDelete: (membership: Membership) => Promise<void>;
 }
 
-export function MembersList({
-  filteredMembers,
-  memberships,
-  openMemberships,
-  loadingMemberships,
-  onToggle,
-  onEdit,
-  onDelete,
-  darkMode,
-  cardClass
-}: MembersListProps) {
+export function MembersList({ members, history, loadingId, onToggle, onEdit, onDelete }: MembersListProps) {
+  const { darkMode, card } = useFormClasses();
+
+  if (members.length === 0) {
+    return <div className={`p-8 text-center opacity-50 rounded-xl border ${card}`}>Nenhuma aluna encontrada com este nome.</div>;
+  }
 
   return (
-    <div className="space-y-4">
-      {filteredMembers.map(member => (
-        <div key={member.id} className={`rounded-xl shadow-sm border overflow-hidden ${cardClass}`}>
-          {/* Cabeçalho do Aluno */}
-          <div className={`p-4 flex justify-between items-center transition-colors ${darkMode ? 'bg-gray-800/30' : 'bg-gray-50'}`}>
-            <h3 className="text-lg font-semibold">{member.name}</h3>
-            <button
-              className={`px-4 py-2 rounded-lg text-sm font-medium transition-all ${openMemberships[member.id]
+    <div className="space-y-3">
+      {members.map((member) => {
+        const items = history[member.id];
+        const open = Boolean(items);
+        return (
+          <div key={member.id} className={`rounded-xl shadow-sm border overflow-hidden ${card}`}>
+            <div className={`p-3 sm:p-4 flex justify-between items-center ${darkMode ? 'bg-gray-800/30' : 'bg-gray-50'}`}>
+              <h3 className="font-semibold">{member.name}</h3>
+              <button
+                className={`px-4 py-2 rounded-lg text-sm font-medium ${open
                   ? (darkMode ? 'bg-gray-800 text-white hover:bg-gray-700' : 'bg-gray-200 text-gray-800 hover:bg-gray-300')
-                  : 'bg-orange-600 text-white hover:bg-orange-700 shadow-md shadow-orange-500/20'
-                }`}
-              onClick={() => onToggle(member.id)}
-              disabled={loadingMemberships[member.id]}
-            >
-              {loadingMemberships[member.id] ? 'Carregando...' : (openMemberships[member.id] ? 'Fechar Histórico' : 'Ver Histórico')}
-            </button>
-          </div>
+                  : 'bg-orange-600 text-white hover:bg-orange-700'}`}
+                onClick={() => onToggle(member.id)}
+                disabled={loadingId === member.id}
+              >
+                {loadingId === member.id ? 'Carregando...' : open ? 'Fechar' : 'Ver histórico'}
+              </button>
+            </div>
 
-          {/* Tabela de Histórico (Aninhada) */}
-          {openMemberships[member.id] && !loadingMemberships[member.id] && (
-            <div className="border-t border-gray-100 dark:border-gray-800 animate-in slide-in-from-top-2 duration-200">
-              <div className="overflow-x-auto">
+            {open && (
+              <div className="overflow-x-auto border-t border-gray-100 dark:border-gray-800">
                 <table className="w-full text-sm">
-                  <thead className={`border-b ${darkMode ? 'bg-gray-800/50 border-gray-800 text-gray-400' : 'bg-gray-100 text-gray-600'}`}>
+                  <thead className={darkMode ? 'bg-gray-800/50 text-gray-400' : 'bg-gray-100 text-gray-600'}>
                     <tr>
-                      <th className="px-6 py-3 text-left font-semibold">Plano</th>
-                      <th className="px-6 py-3 text-left font-semibold">Início</th>
-                      <th className="px-6 py-3 text-left font-semibold">Fim</th>
-                      <th className="px-6 py-3 text-left font-semibold">Valor (Ref)</th>
-                      <th className="px-6 py-3 text-center font-semibold">Ações</th>
+                      <th className="px-4 py-2 text-left font-semibold">Plano</th>
+                      <th className="px-4 py-2 text-left font-semibold">Início</th>
+                      <th className="px-4 py-2 text-left font-semibold">Vencimento</th>
+                      <th className="px-4 py-2 text-left font-semibold">Pago</th>
+                      <th className="px-4 py-2 text-center font-semibold">Ações</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-gray-100 dark:divide-gray-800">
-                    {memberships.filter(m => m.memberId === member.id).map(membership => (
-                      <tr key={membership.id} className={`group ${darkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-50'} transition-colors`}>
-                        <td className="px-6 py-4">
-                          <span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-bold ${darkMode ? 'bg-blue-900/30 text-blue-400' : 'bg-blue-100 text-blue-800'}`}>
-                            {membership.planName}
-                          </span>
-                        </td>
-                        <td className="px-6 py-4 opacity-80">{membership.startDate}</td>
-                        <td className="px-6 py-4 font-medium">{membership.endDate}</td>
-                        <td className="px-6 py-4 opacity-80">R$ {membership.price.toFixed(2)}</td>
-                        <td className="px-6 py-4 text-center">
-                          <div className="flex justify-center gap-3">
-                            <button
-                              onClick={() => onEdit(membership, member.name)}
-                              className="text-gray-400 hover:text-blue-500 p-1 transition-colors"
-                              title="Editar datas"
-                            >
-                              ✏️
-                            </button>
-                            <button
-                              onClick={() => onDelete(membership.id)}
-                              className="text-gray-400 hover:text-red-500 p-1 transition-colors"
-                              title="Excluir este registro"
-                            >
-                              🗑️
-                            </button>
+                    {items.length === 0 ? (
+                      <tr><td colSpan={5} className="px-4 py-6 text-center opacity-50 italic">Nenhuma matrícula.</td></tr>
+                    ) : items.map((ms) => (
+                      <tr key={ms.id}>
+                        <td className="px-4 py-2">{ms.planName}</td>
+                        <td className="px-4 py-2 opacity-80">{formatDateBR(ms.startDate)}</td>
+                        <td className="px-4 py-2 font-medium">{formatDateBR(ms.endDate)}</td>
+                        <td className="px-4 py-2 opacity-80">{ms.paidAmount === null ? '—' : formatCurrency(ms.paidAmount)}</td>
+                        <td className="px-4 py-2">
+                          <div className="flex justify-center items-center gap-2">
+                            <button onClick={() => onEdit(ms, member.name)} className="text-gray-400 hover:text-blue-500 p-1" title="Editar datas">✏️</button>
+                            <ConfirmButton
+                              label="🗑️"
+                              question="Apagar matrícula e o pagamento dela?"
+                              confirmLabel="Apagar"
+                              danger
+                              onConfirm={() => onDelete(ms)}
+                              className="text-gray-400 hover:text-red-500 p-1"
+                            />
                           </div>
                         </td>
                       </tr>
                     ))}
-                    {memberships.filter(m => m.memberId === member.id).length === 0 && (
-                      <tr>
-                        <td colSpan={5} className="px-6 py-8 text-center opacity-50 italic">
-                          Nenhum histórico de matrícula encontrado para este aluno.
-                        </td>
-                      </tr>
-                    )}
                   </tbody>
                 </table>
               </div>
-            </div>
-          )}
-        </div>
-      ))}
-
-      {!loadingMemberships && filteredMembers.length === 0 && (
-        <div className={`p-8 text-center opacity-50 ${cardClass} rounded-xl border`}>
-          Nenhum aluno encontrado com este nome.
-        </div>
-      )}
+            )}
+          </div>
+        );
+      })}
     </div>
   );
 }

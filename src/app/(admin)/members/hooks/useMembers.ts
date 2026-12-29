@@ -1,165 +1,92 @@
-import { useState, useEffect, useCallback } from 'react';
+'use client';
+
+import { useCallback, useEffect, useState } from 'react';
 import { supabase } from '@/lib/supabase';
-import { MemberWithMembership, Plan } from '../types';
-import { isInactiveMoreThan5Days, sortMembersData } from '../utils';
-import { useTheme } from '@/components/ThemeProvider';
+import { errorMessage, escapeLike } from '@/lib/format';
+import type { Flash, MemberRow, Plan, SortField, View } from '../types';
+
+export const PAGE_SIZE = 100;
 
 export function useMembers() {
-  const { darkMode } = useTheme();
-
-  // --- Estados de Dados ---
-  const [sortedMembers, setSortedMembers] = useState<MemberWithMembership[]>([]);
+  const [members, setMembers] = useState<MemberRow[]>([]);
+  const [total, setTotal] = useState(0);
   const [plans, setPlans] = useState<Plan[]>([]);
-  const [loading, setLoading] = useState(false);
-  const [loadingPlans, setLoadingPlans] = useState(true); // <--- NOVO
-  
-  // --- Estados de Controle de UI ---
-  const [searchQuery, setSearchQuery] = useState('');
-  const [sortCriteria, setSortCriteria] = useState<string>('endDate');
-  const [sortDirection, setSortDirection] = useState<'asc' | 'desc'>('asc');
-  const [view, setView] = useState<'active' | 'archived'>('active');
+  const [loading, setLoading] = useState(true);
+  const [flash, setFlash] = useState<Flash>(null);
 
-  // --- Estados de Modais ---
-  const [isCreateModalOpen, setIsCreateModalOpen] = useState(false);
-  const [isEditModalOpen, setIsEditModalOpen] = useState(false);
-  const [isRenewModalOpen, setIsRenewModalOpen] = useState(false);
-  
-  const [memberToEdit, setMemberToEdit] = useState<any | null>(null);
-  const [memberToRenew, setMemberToRenew] = useState<MemberWithMembership | null>(null);
+  const [search, setSearch] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [sort, setSort] = useState<{ field: SortField; ascending: boolean }>({ field: 'end_date', ascending: true });
+  const [view, setView] = useState<View>('active');
+  const [page, setPage] = useState(0);
 
-  // --- Inicialização ---
+  // Espera a pessoa parar de digitar antes de consultar.
   useEffect(() => {
-    fetchPlans();
-  }, []);
+    const t = setTimeout(() => setDebouncedSearch(search), 300);
+    return () => clearTimeout(t);
+  }, [search]);
 
-  useEffect(() => {
-    fetchMembersAndSubscriptions();
-  }, [view]);
+  useEffect(() => setPage(0), [debouncedSearch, view, sort]);
 
-  // --- Funções de Busca ---
   const fetchPlans = useCallback(async () => {
-    setLoadingPlans(true);
     const { data, error } = await supabase
       .from('plan')
-      .select('*')
+      .select('id, name, price, duration_days')
       .eq('is_active', true)
       .order('price', { ascending: true });
-    
-    if (error) console.error('Erro ao buscar planos:', error);
-    if (data) setPlans(data);
-    setLoadingPlans(false);
+    if (error) setFlash({ tone: 'error', text: `Não foi possível carregar os planos: ${errorMessage(error)}` });
+    else setPlans((data ?? []).map((p) => ({ ...p, price: Number(p.price) })));
   }, []);
 
-  const fetchMembersAndSubscriptions = useCallback(async () => {
+  const fetchMembers = useCallback(async () => {
     setLoading(true);
-    try {
-      const { data: customers, error } = await supabase
-        .from('customer')
-        .select(`
-          id, name, email, phone, notes, status, rfid_uid,
-          subscription (id, start_date, end_date, plan (id, name))
-        `)
-        .eq('status', view);
+    let query = supabase
+      .from('member_overview')
+      .select('*', { count: 'exact' })
+      .eq('status', view)
+      .order(sort.field, { ascending: sort.ascending, nullsFirst: false })
+      .order('name', { ascending: true })
+      .range(page * PAGE_SIZE, page * PAGE_SIZE + PAGE_SIZE - 1);
+    const term = escapeLike(debouncedSearch);
+    if (term) query = query.ilike('name', `%${term}%`);
 
-      if (error) throw error;
-
-      if (customers) {
-        const processedData = customers.map((customer: any) => {
-          const subscriptions = customer.subscription || [];
-          const lastSubscription = subscriptions.sort((a: any, b: any) => 
-            new Date(b.end_date).getTime() - new Date(a.end_date).getTime()
-          )[0];
-
-          return {
-            id: customer.id,
-            name: customer.name,
-            email: customer.email,
-            phone: customer.phone,
-            notes: customer.notes,
-            rfid_uid: customer.rfid_uid,
-            status: customer.status,
-            startDate: lastSubscription ? new Date(lastSubscription.start_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : null,
-            endDate: lastSubscription ? new Date(lastSubscription.end_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' }) : null,
-            rawEndDate: lastSubscription ? lastSubscription.end_date : null,
-            isInactive: isInactiveMoreThan5Days(lastSubscription?.end_date),
-            lastPlanName: lastSubscription?.plan?.name,
-            lastPlanId: lastSubscription?.plan?.id
-          };
-        });
-
-        setSortedMembers(prev => sortMembersData(processedData, sortCriteria, sortDirection));
-      }
-    } catch (error) {
-      console.error('Erro ao buscar membros:', error);
-    } finally {
-      setLoading(false);
+    const { data, error, count } = await query;
+    if (error) {
+      setFlash({ tone: 'error', text: `Não foi possível carregar a lista: ${errorMessage(error)}` });
+    } else {
+      setMembers((data ?? []) as MemberRow[]);
+      setTotal(count ?? 0);
     }
-  }, [view, sortCriteria, sortDirection]);
+    setLoading(false);
+  }, [view, sort, page, debouncedSearch]);
 
-  // --- Handlers ---
-  const handleSort = (field: 'name' | 'startDate' | 'endDate') => {
-    const nextDir = sortCriteria === field && sortDirection === 'asc' ? 'desc' : 'asc';
-    setSortCriteria(field);
-    setSortDirection(nextDir);
-    setSortedMembers(sortMembersData(sortedMembers, field, nextDir));
-  };
+  useEffect(() => { fetchPlans(); }, [fetchPlans]);
+  useEffect(() => { fetchMembers(); }, [fetchMembers]);
 
-  const handleArchiveMember = async (member: MemberWithMembership) => {
-    const newStatus = member.status === 'active' ? 'archived' : 'active';
-    const action = newStatus === 'archived' ? 'arquivar' : 'reativar';
-    
-    if (window.confirm(`Deseja realmente ${action} ${member.name}?`)) {
-      const { error } = await supabase.from('customer').update({ status: newStatus }).eq('id', member.id);
-      if (!error) {
-        setSortedMembers(prev => prev.filter(m => m.id !== member.id));
-      } else {
-        alert("Erro ao alterar status: " + error.message);
-      }
+  const toggleSort = (field: SortField) =>
+    setSort((s) => ({ field, ascending: s.field === field ? !s.ascending : true }));
+
+  const setArchived = async (member: MemberRow, archived: boolean) => {
+    const { error } = await supabase
+      .from('customer')
+      .update({ status: archived ? 'archived' : 'active', updated_at: new Date().toISOString() })
+      .eq('id', member.id);
+    if (error) {
+      setFlash({ tone: 'error', text: `Não foi possível ${archived ? 'arquivar' : 'restaurar'}: ${errorMessage(error)}` });
+      return;
     }
+    setFlash({ tone: 'success', text: `${member.name} ${archived ? 'arquivada' : 'restaurada'}.` });
+    await fetchMembers();
   };
-
-  const openEditModal = (member: MemberWithMembership) => {
-    setMemberToEdit({
-      id: member.id,
-      name: member.name,
-      email: member.email || '',
-      phone: member.phone || '',
-      notes: member.notes || '',
-      rfid_uid: member.rfid_uid || ''
-    });
-    setIsEditModalOpen(true);
-  };
-
-  const openRenewModal = (member: MemberWithMembership) => {
-    setMemberToRenew(member);
-    setIsRenewModalOpen(true);
-  };
-
-  const filteredMembers = sortedMembers.filter(m => 
-    m.name.toLowerCase().includes(searchQuery.toLowerCase())
-  );
 
   return {
-    members: filteredMembers,
-    plans,
-    loading,
-    loadingPlans, // <--- EXPORTADO
-    
-    searchQuery, setSearchQuery,
-    sortCriteria, sortDirection,
+    members, total, plans, loading,
+    flash, setFlash,
+    search, setSearch,
+    sort, toggleSort,
     view, setView,
-    darkMode, 
-
-    isCreateModalOpen, setIsCreateModalOpen,
-    isEditModalOpen, setIsEditModalOpen,
-    isRenewModalOpen, setIsRenewModalOpen,
-    memberToEdit,
-    memberToRenew,
-
-    fetchMembersAndSubscriptions,
-    handleSort,
-    handleArchiveMember,
-    openEditModal,
-    openRenewModal
+    page, setPage, pageCount: Math.max(1, Math.ceil(total / PAGE_SIZE)),
+    refresh: fetchMembers,
+    setArchived,
   };
 }

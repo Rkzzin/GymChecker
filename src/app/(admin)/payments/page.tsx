@@ -1,6 +1,7 @@
 'use client';
 import React, { useState } from 'react';
 import { useTheme } from '@/components/ThemeProvider';
+import { InlineAlert } from '@/components/Feedback';
 import { usePayments } from './hooks/usePayments';
 import { PaymentsToolbar } from './components/PaymentsToolbar';
 import { PaymentsTable } from './components/PaymentsTable';
@@ -9,7 +10,7 @@ import { Payment } from './types';
 
 export default function PaymentsPage() {
   const { darkMode } = useTheme();
-  const { payments, loading, monthFilter, setMonthFilter, yearFilter, setYearFilter, updatePayment } = usePayments();
+  const { payments, loading, error, monthFilter, setMonthFilter, yearFilter, setYearFilter, updatePayment } = usePayments();
   
   const [isEditModalOpen, setIsEditModalOpen] = useState(false);
   const [paymentToEdit, setPaymentToEdit] = useState<Payment | null>(null);
@@ -35,6 +36,8 @@ export default function PaymentsPage() {
          setMonth={setMonthFilter} 
          setYear={setYearFilter} 
       />
+
+      {error && <div className="mb-4"><InlineAlert>{error}</InlineAlert></div>}
 
       <PaymentsTable 
          payments={payments} 

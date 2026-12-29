@@ -2,6 +2,7 @@ import React from 'react';
 import { useTheme } from '@/components/ThemeProvider';
 import { Payment } from '../types';
 import { formatCurrency, getMethodBadgeClass } from '../utils';
+import { formatDateBR } from '@/lib/dates';
 
 interface PaymentsTableProps {
 	payments: Payment[];
@@ -34,7 +35,7 @@ export function PaymentsTable({ payments, loading, onEdit }: PaymentsTableProps)
 					) : (
 						payments.map(pay => (
 							<tr key={pay.id} className={`group ${darkMode ? 'hover:bg-gray-800/50' : 'hover:bg-gray-50'} transition-colors`}>
-								<td className="px-6 py-4 whitespace-nowrap opacity-80">{new Date(pay.payment_date).toLocaleDateString('pt-BR', { timeZone: 'UTC' })}</td>
+								<td className="px-6 py-4 whitespace-nowrap opacity-80">{formatDateBR(pay.payment_date)}</td>
 								<td className="px-6 py-4 font-medium">{pay.customer?.name || 'Desconhecido'}</td>
 								<td className="px-6 py-4 font-bold text-green-600 dark:text-green-400">{formatCurrency(pay.amount)}</td>
 								<td className="px-6 py-4"><span className={`inline-flex items-center px-2.5 py-0.5 rounded-full text-xs font-medium uppercase tracking-wide ${getMethodBadgeClass(pay.method || '')}`}>{pay.method}</span></td>

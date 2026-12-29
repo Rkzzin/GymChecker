@@ -14,16 +14,17 @@ export default function LoginPage() {
     e.preventDefault();
     setError('');
 
-    const { data, error } = await supabase.auth.signInWithPassword({
+    const { error } = await supabase.auth.signInWithPassword({
       email: email,
       password: password,
     });
 
     if (error) {
       setError('Email ou senha inválidos');
-      console.error(error);
     } else {
-      router.push('/dashboard');
+      // refresh faz o proxy do servidor reconhecer o cookie da sessão nova
+      router.replace('/members');
+      router.refresh();
     }
   };
 
