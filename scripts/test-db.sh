@@ -20,8 +20,6 @@ until "$ENGINE" exec "$CONTAINER" pg_isready -U postgres -q; do sleep 1; done
 psql_run() { "$ENGINE" exec -i "$CONTAINER" psql -U postgres -v ON_ERROR_STOP=1 -q "$@"; }
 
 psql_run -d postgres -c "drop database if exists $DB with (force)" -c "create database $DB"
-# Roles são globais no cluster: recria do zero para o stub não falhar.
-psql_run -d postgres -c "drop role if exists anon; drop role if exists authenticated; drop role if exists service_role" 2>/dev/null || true
 
 for f in supabase/tests/bootstrap/*.sql supabase/migrations/*.sql; do
   psql_run -d "$DB" < "$f" >/dev/null || { echo "ERRO ao carregar $f"; exit 1; }
