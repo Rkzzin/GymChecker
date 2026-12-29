@@ -120,7 +120,7 @@ export function RenewMemberModal({ member, plans, onClose, onSuccess }: RenewMem
 
         {preview?.restarted && !manualEnd && member.end_date && (
           <InlineAlert tone="info">
-            Ficou mais de um mês sem pagar: a contagem recomeça em {formatDateBR(preview.start_date)} e o dia de vencimento passa a ser {preview.due_day}.
+            Pagamento com mais de 5 dias de atraso: a contagem recomeça em {formatDateBR(preview.start_date)} e o dia de vencimento passa a ser {preview.due_day}.
           </InlineAlert>
         )}
         {previewError && <InlineAlert>{previewError}</InlineAlert>}
